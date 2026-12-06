@@ -28,10 +28,6 @@ GitHub repository 是程式碼和文件的存放處；把工具放上 GitHub **�
 - 驗證方式、資料權限和使用者身分如何對應。
 - 哪些操作會修改資料或造成外部效果，以及如何取得明確授權。
 
-## Codex 專用輔助腳本
-
-供 ChatGPT Codex 維護本 repository 時使用的開發腳本放在 [`codex/scripts/`](codex/scripts/README.md)。這些是維護輔助程式，不是提供同仁下載的產品工具，也不會因放入 repository 就自動執行。新增時請記錄用途、參數、執行範圍和副作用。
-
 ## 新增工具的約定
 
 每項供同仁使用的工具放在獨立目錄，例如：
@@ -43,8 +39,6 @@ tools/
     pyproject.toml       # Python 專案需要時提供
     src/                 # 原始碼
     docs/                # 介接或維護文件（需要時提供）
-codex/
-  scripts/               # Codex 維護輔助腳本
 ```
 
 每項工具的 README 至少說明：
