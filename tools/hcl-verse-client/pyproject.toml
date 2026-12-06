@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "hcl-verse-client"
+version = "0.1.0"
+description = "Read and manage HCL Verse mail through Domino HTTPS APIs"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "requests>=2.32,<3",
+    "urllib3>=2.2,<3",
+]
+
+[project.scripts]
+verse-mail = "hcl_verse_client.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
