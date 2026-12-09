@@ -7,6 +7,7 @@
 | 工具 | 用途 | 目前介面 | 狀態 | 說明 |
 | --- | --- | --- | --- | --- |
 | [HCL Verse 郵件用戶端](tools/hcl-verse-client/README.md) | 透過 HTTPS 讀取 HCL Verse 郵件；搬信與寄信需明確啟用 | Python CLI／程式庫；尚無 MCP | 試用版 0.1.0 | [安裝、AI 介接與使用說明](tools/hcl-verse-client/README.md) |
+| [Verse 寄件備份 → Gmail](tools/verse-sent-to-gmail/README.md) | 定時把自己的 Verse 寄件備份（含附件）複製到自己的 Gmail；對 Verse 唯讀 | Google Apps Script；尚無 MCP | 試用版 | [安裝、權限與資料處理說明](tools/verse-sent-to-gmail/README.md) |
 
 ### 狀態說明
 
