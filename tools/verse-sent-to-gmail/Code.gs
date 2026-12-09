@@ -7,7 +7,7 @@
  *   VERSE_BASE    Verse 網址（https://…）
  *   HCL_USERNAME  你自己的 Verse 帳號
  *   HCL_PASSWORD  你自己的 Verse 密碼
- *   MAIL_DOMAIN   （選填）帳號沒有 @ 時自動補上的網域
+ *   MAIL_DOMAIN   （選填）帳號沒有 @ 時自動補上的網域；預設 ecic.com.tw
  *   NOTIFY_TO     （選填）失敗通知收件信箱
  * 日常使用：runImport（手動跑一批）、installTrigger（每小時自動）、removeTriggers（停止）。
  * 去重：已上傳的 UNID 記在指令碼屬性 DONE_n；resetImported 會清掉（慎用，會重複匯入）。
@@ -67,8 +67,9 @@ function baseUrl_() {
   if (!/^https:\/\//i.test(b.trim())) throw new Error('VERSE_BASE 必須以 https:// 開頭');
   return b.trim().replace(/\/+$/, '');
 }
+var DEFAULT_MAIL_DOMAIN = 'ecic.com.tw';
 function mailDomain_() {
-  return (PropertiesService.getScriptProperties().getProperty('MAIL_DOMAIN') || '').trim();
+  return (PropertiesService.getScriptProperties().getProperty('MAIL_DOMAIN') || DEFAULT_MAIL_DOMAIN).trim();
 }
 
 function login_() {

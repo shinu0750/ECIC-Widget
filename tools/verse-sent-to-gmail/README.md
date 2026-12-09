@@ -34,10 +34,10 @@
    | `VERSE_BASE` | 是 | Verse 網址，必須是 `https://` 開頭 |
    | `HCL_USERNAME` | 是 | 你自己的 Verse 帳號。建議直接填完整 email |
    | `HCL_PASSWORD` | 是 | 你自己的 Verse 密碼，只在這裡輸入 |
-   | `MAIL_DOMAIN` | 否 | 帳號不含 `@` 時自動補上的網域；`HCL_USERNAME` 已是完整 email 就不用設 |
+   | `MAIL_DOMAIN` | 否 | 帳號不含 `@` 時自動補上的網域，預設 `ecic.com.tw`；一般同仁不用設 |
    | `NOTIFY_TO` | 否 | 失敗通知的收件信箱 |
 
-   關於 `MAIL_DOMAIN`：它用在兩處——登入時，帳號不含 `@` 且原樣登入失敗，會改用「帳號@網域」再試一次；以及組成寄件人位址時（寄件備份裡的寄件人是 Notes 內部格式、沒有 email，程式用你的帳號組成）。`HCL_USERNAME` 填完整 email 時兩處都用不到。帳號不含 `@` 又沒設 `MAIL_DOMAIN`，登入通常仍會成功，但寄件人會變成 `帳號@unknown.invalid`，Gmail 顯示會怪。
+   關於 `MAIL_DOMAIN`：它用在兩處——登入時，帳號不含 `@` 且原樣登入失敗，會改用「帳號@網域」再試一次；以及組成寄件人位址時（寄件備份裡的寄件人是 Notes 內部格式、沒有 email，程式用你的帳號組成）。預設網域是 `ecic.com.tw`，永光同仁不用設定；`HCL_USERNAME` 填完整 email 時這兩處也都用不到。只有帳號網域不同時，才需要用 `MAIL_DOMAIN` 覆蓋。
 
 5. 依序執行並授權（第一次會跳出授權視窗）：
    - `step1_testLogin`：應顯示「登入 OK」與你的 mailfile 路徑。
