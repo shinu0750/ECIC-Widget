@@ -300,6 +300,162 @@ function buildEml_(doc, skipAtt) {
   return { eml: lines.join('\r\n'), subject: subject, unid: String(doc['@unid'] || ''), dropped: dropped };
 }
 
+// ---------- 備案讀信模式（信箱未啟用 Domino Data Service 時）----------
+// 改用 Verse 網頁自己讀信的端點（表單 l_inlineJSON），不需要 DAS。
+// 取捨：內文是 Domino 轉好的 HTML（沒有原始純文字版本），附件另外用 $File 網址下載。
+var LEGACY = false; // 本次執行是否已切換成備案模式（runImport 開頭重設）
+
+function strs_(o, acc) {
+  acc = acc || [];
+  if (o == null) return acc;
+  if (typeof o === 'string') acc.push(o);
+  else if (typeof o === 'object') Object.keys(o).forEach(function (k) { if (k !== '@name') strs_(o[k], acc); });
+  return acc;
+}
+function dxItem_(j, grp, name) {
+  var arr = (j[grp] && j[grp].item) || [];
+  for (var i = 0; i < arr.length; i++) if (String(arr[i]['@name']).toLowerCase() === name.toLowerCase()) return arr[i];
+  return null;
+}
+function dxList_(j, grp, name) { var it = dxItem_(j, grp, name); return it ? strs_(it).filter(String) : []; }
+function stripTags_(h) {
+  return String(h).replace(/<[^>]*>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"').replace(/&amp;/g, '&').replace(/\s+/g, ' ').trim();
+}
+function extType_(n) {
+  var m = String(n).toLowerCase().match(/\.([a-z0-9]+)$/);
+  var t = { pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', bmp: 'image/bmp',
+    txt: 'text/plain', csv: 'text/csv', htm: 'text/html', html: 'text/html', zip: 'application/zip',
+    doc: 'application/msword', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    xls: 'application/vnd.ms-excel', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ppt: 'application/vnd.ms-powerpoint', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation' };
+  return (m && t[m[1]]) || 'application/octet-stream';
+}
+function fnameHdr_(n) { return /^[\x20-\x7e]*$/.test(n) ? String(n).replace(/"/g, '') : hdr_(n); }
+function domDateLocal_(raw) { // Domino 日期字串；有 Z 視為 UTC、有 ±hh 依其偏移，都沒有則視為台北時間
+  var m = String(raw).match(/^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})(?:[,.]\d+)?\s*(Z|[+-]\d{2})?/);
+  if (!m) return new Date();
+  var ms = Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5], +m[6]);
+  var off = m[7] === 'Z' ? 0 : (m[7] ? parseInt(m[7], 10) : 8);
+  return new Date(ms - off * 3600 * 1000);
+}
+
+function fetchBytes_(url) {
+  var r = fetchJ_(url, { method: 'get' });
+  if (r.getResponseCode() !== 200) return null;
+  return r.getContent();
+}
+
+function fetchLegacy_(mail, unid) {
+  var q = '?OpenDocument&sq=1&Form=l_inlineJSON&PresetFields=s_HandleAttachmentNames;1,s_HandleMime;1&xhr=1';
+  var r = fetchJ_(BASE + mail + '/0/' + unid + '/' + q, { method: 'get', headers: { Accept: 'application/json' } });
+  if (r.getResponseCode() !== 200) throw new Error('備案讀信失敗：HTTP ' + r.getResponseCode() + ' unid=' + unid);
+  var j;
+  try { j = JSON.parse(r.getContentText().replace(/^\)\]\}'?,?\s*/, '')); }
+  catch (e) { throw new Error('備案讀信失敗：回應不是 JSON unid=' + unid); }
+  if (!j.DXX) throw new Error('備案讀信失敗：回應缺少 DXX unid=' + unid);
+
+  var subject = dxList_(j, 'DXX', 'Subject').join(' ') || stripTags_(dxList_(j, 'CopyDocItems', 'SubjectHtml').join(''));
+  var rawFrom = (dxList_(j, 'DXX', 'INetFrom')[0] || dxList_(j, 'DXX', 'From')[0] || dxList_(j, 'DXX', 'Principal')[0] || '');
+  function addrs(dxNames, htmlName) {
+    var out = [];
+    dxNames.forEach(function (n) { if (!out.length) out = dxList_(j, 'DXX', n); });
+    if (!out.length) { // 後備：CopyDocItems 的 HTML 顯示文字
+      var t = stripTags_(dxList_(j, 'CopyDocItems', htmlName).join(' '));
+      out = t ? t.split(/\s*[;,]\s*/).filter(String) : [];
+    }
+    return out;
+  }
+  var inetTo = dxList_(j, 'DXX', 'InetSendTo'), inetCc = dxList_(j, 'DXX', 'InetCopyTo');
+  var to = inetTo.some(function (x) { return /@/.test(x); }) ? inetTo : addrs(['SendTo'], 'SendToHtml');
+  var cc = inetCc.some(function (x) { return /@/.test(x); }) ? inetCc : addrs(['CopyTo'], 'CopyToHtml');
+  var dateRaw = dxList_(j, 'DXX', 'PostedDate')[0] || dxList_(j, 'DXX', 'DeliveredDate')[0] || '';
+  var html = strs_(dxItem_(j, 'BodyItems', 'BodyHtml')).join('');
+
+  // 要下載的檔案：附件清單 + 內文裡引用 $File 的圖片（內嵌圖）
+  var names = dxList_(j, 'DXX', 'h_AttachmentNames');
+  var refs = {}; // 內文引用到的檔名（解碼後）
+  var re = /(?:src|background)\s*=\s*(["'])([^"']*?\$File\/([^"'?]+)[^"']*)\1/gi, m;
+  while ((m = re.exec(html))) { var n0 = m[3]; try { n0 = decodeURIComponent(n0); } catch (e) {} refs[n0] = true; }
+  var all = {}; names.forEach(function (n) { all[n] = true; }); Object.keys(refs).forEach(function (n) { all[n] = true; });
+  var files = [], failed = [];
+  Object.keys(all).forEach(function (n) {
+    var bytes = fetchBytes_(BASE + mail + '/0/' + unid + '/$File/' + encodeURIComponent(n));
+    if (bytes) files.push({ name: n, b64: Utilities.base64Encode(bytes), inline: !!refs[n], listed: names.indexOf(n) >= 0 });
+    else failed.push(n);
+  });
+  return { kind: 'legacy', unid: unid, subject: subject, rawFrom: rawFrom, to: to, cc: cc, dateRaw: dateRaw, html: html, files: files, failed: failed };
+}
+
+function buildEmlLegacy_(ld, skipAtt) {
+  var isSent = SRC_FOLDER.indexOf('Sent') >= 0;
+  var dropped = ld.failed.map(function (n) { return n + '（下載失敗）'; });
+  var inlineFiles = [], attFiles = [];
+  ld.files.forEach(function (f, i) {
+    f.cid = 'img' + i + '.' + Utilities.getUuid().slice(0, 8) + '@verse.invalid';
+    if (f.inline) inlineFiles.push(f);
+    else if (f.listed) {
+      if (skipAtt === true || (skipAtt === 'archives' && /\.(zip|rar|7z|gz|tgz|tar|bz2|cab|iso)$/i.test(f.name))) dropped.push(f.name);
+      else attFiles.push(f);
+    }
+  });
+  // 內文的 $File 圖片改成 cid 參照
+  var byName = {}; inlineFiles.forEach(function (f) { byName[f.name] = f; });
+  var html = ld.html.replace(/(src|background)(\s*=\s*)(["'])([^"']*?\$File\/([^"'?]+)[^"']*)\3/gi, function (all, a, eq, q, url, nm) {
+    var n1 = nm; try { n1 = decodeURIComponent(nm); } catch (e) {}
+    return byName[n1] ? a + eq + q + 'cid:' + byName[n1].cid + q : all;
+  });
+  if (!/<html[\s>]/i.test(html)) html = '<html><head><meta charset="utf-8"></head><body>' + html + '</body></html>';
+
+  var lines = ['From: ' + fmtFrom_(ld.rawFrom, isSent), 'To: ' + (fmtList_(ld.to) || 'undisclosed-recipients:;')];
+  var cc = fmtList_(ld.cc); if (cc) lines.push('Cc: ' + cc);
+  lines.push('X-Notes-From: ' + hdr_(String(ld.rawFrom).replace(/[\r\n]/g, ' ')));
+  lines.push('X-Verse-Mode: inline-json');
+  if (dropped.length) lines.push('X-Verse-Dropped-Attachments: ' + hdr_(dropped.join(' | ').replace(/[\r\n]/g, ' ')));
+  lines.push('Subject: ' + hdr_(ld.subject), 'Date: ' + Utilities.formatDate(domDateLocal_(ld.dateRaw), 'GMT', "EEE, dd MMM yyyy HH:mm:ss 'GMT'"),
+    'Message-ID: <' + ld.unid + '@verse.invalid>', 'MIME-Version: 1.0');
+
+  function htmlPart(out) { out.push('Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', wrap_(b64_(html))); }
+  function filePart(out, f, inline) {
+    var nm = fnameHdr_(f.name);
+    out.push('Content-Type: ' + extType_(f.name) + '; name="' + nm + '"', 'Content-Transfer-Encoding: base64',
+      'Content-Disposition: ' + (inline ? 'inline' : 'attachment') + '; filename="' + nm + '"');
+    if (inline) out.push('Content-ID: <' + f.cid + '>');
+    out.push('', wrap_(f.b64));
+  }
+  var B1 = '=_vmix_' + Utilities.getUuid().replace(/-/g, ''), B2 = '=_vrel_' + Utilities.getUuid().replace(/-/g, '');
+  function relatedBlock(out) {
+    if (!inlineFiles.length) { htmlPart(out); return; }
+    out.push('Content-Type: multipart/related; boundary="' + B2 + '"; type="text/html"', '');
+    out.push('--' + B2); htmlPart(out);
+    inlineFiles.forEach(function (f) { out.push('--' + B2); filePart(out, f, true); });
+    out.push('--' + B2 + '--');
+  }
+  if (!attFiles.length) relatedBlock(lines);
+  else {
+    lines.push('Content-Type: multipart/mixed; boundary="' + B1 + '"', '');
+    lines.push('--' + B1); relatedBlock(lines);
+    attFiles.forEach(function (f) { lines.push('--' + B1); filePart(lines, f, false); });
+    lines.push('--' + B1 + '--');
+  }
+  return { eml: lines.join('\r\n'), subject: ld.subject, unid: ld.unid, dropped: dropped };
+}
+
+// 取信：先走 DAS，遇到 403（信箱未啟用 DAS）就改用備案模式，本次執行之後都直接用備案
+function fetchMsg_(mail, unid) {
+  if (!LEGACY) {
+    try { return { kind: 'das', doc: getDoc_(mail, unid) }; }
+    catch (e) {
+      if (!/HTTP 403/.test(String(e))) throw e;
+      LEGACY = true;
+      Logger.log('ℹ 此信箱未啟用 Domino 資料服務（DAS），改用備案讀信模式（內文為 HTML 版本）');
+    }
+  }
+  return fetchLegacy_(mail, unid);
+}
+function buildMsg_(msg, skipAtt) { return msg.kind === 'das' ? buildEml_(msg.doc, skipAtt) : buildEmlLegacy_(msg, skipAtt); }
+function msgSubject_(msg) { return msg.kind === 'das' ? String(scalar_(msg.doc.Subject)) : msg.subject; }
+
 // ---------- Gmail ----------
 function ensureLabel_(name) {
   var ls = Gmail.Users.Labels.list('me').labels || [];
@@ -321,8 +477,8 @@ function step2_listFolder() {
   var l = listUnids_(mail, f.unid, LIMIT);
   Logger.log('資料夾 ' + f.title + ' 共 ' + l.total + ' 封；前 ' + l.unids.length + ' 封 UNID：\n' + l.unids.join('\n'));
   l.unids.forEach(function (u) {
-    var d = getDoc_(mail, u);
-    Logger.log(u + ' | ' + scalar_(d.Subject));
+    var msg = fetchMsg_(mail, u);
+    Logger.log(u + ' | ' + msgSubject_(msg) + (msg.kind === 'legacy' ? '（備案模式，附件 ' + msg.files.filter(function (f) { return f.listed; }).length + ' 個）' : ''));
   });
 }
 
@@ -378,6 +534,7 @@ function runImport() {
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(0)) { Logger.log('上一次還在執行，略過本次'); return { ok: 0, fail: 0, fails: [] }; }
   try {
+    LEGACY = false;
     var t0 = Date.now();
     var mail = login_();
     var f = resolveSrc_(mail, SRC_FOLDER);
@@ -393,19 +550,19 @@ function runImport() {
       if (Date.now() - t0 > BUDGET_MS) { left = todo.length - i; break; }
       var u = todo[i];
       try {
-        var docu = getDoc_(mail, u);
-        var m = buildEml_(docu), res;
+        var msg = fetchMsg_(mail, u);
+        var m = buildMsg_(msg), res;
         try {
           res = importEml_(m.eml, labelId);
         } catch (e1) {
           if (!/Invalid attachment/i.test(String(e1))) throw e1;
           // Gmail 擋附件：先只略過壓縮檔，仍被拒才略過全部附件；內文一律保留
-          m = buildEml_(docu, 'archives');
+          m = buildMsg_(msg, 'archives');
           try {
             res = importEml_(m.eml, labelId);
           } catch (e2) {
             if (!/Invalid attachment/i.test(String(e2))) throw e2;
-            m = buildEml_(docu, true);
+            m = buildMsg_(msg, true);
             res = importEml_(m.eml, labelId);
           }
           Logger.log('⚠ Gmail 拒收附件，已略過：' + m.dropped.join(' | '));
