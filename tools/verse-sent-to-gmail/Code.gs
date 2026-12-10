@@ -1,22 +1,25 @@
 /**
- * Verse 寄件備份 -> Gmail（Apps Script）
- * 讀取自己的 HCL Verse 寄件備份，轉成 EML（含附件）匯入自己的 Gmail。對 Verse 唯讀：不搬信、不寄信。
- * 登入與讀信方式移植自 tools/hcl-verse-client。完整說明見同目錄 README.md。
+ * Verse 信箱 -> Gmail（Apps Script）
+ * 讀取自己的 HCL Verse 信箱（預設「所有文件」中的郵件類型），轉成 EML（含附件）匯入自己的 Gmail。
+ * 對 Verse 唯讀：不搬信、不刪信、不寄信。登入與讀信方式移植自 tools/hcl-verse-client。
+ * 完整說明見同目錄 README.md。
  *
  * 指令碼屬性（專案設定 > 指令碼屬性，自行新增，切勿寫進程式碼）：
- *   VERSE_BASE    （選填）Verse 網址（https://…）；預設 https://mail1.ecic.com.tw
  *   HCL_USERNAME  你自己的 Verse 帳號
  *   HCL_PASSWORD  你自己的 Verse 密碼
+ *   VERSE_BASE    （選填）Verse 網址（https://…）；預設 https://mail1.ecic.com.tw
  *   MAIL_DOMAIN   （選填）帳號沒有 @ 時自動補上的網域；預設 ecic.com.tw
  *   NOTIFY_TO     （選填）失敗通知收件信箱
- *   SRC_FOLDER    （選填）來源，預設 ($Sent)；設成 ($All) 匯出整個信箱
- * 日常使用：runImport（手動跑一批）、runImport5（只跑 5 封試跑）、installTrigger（每小時自動）、removeTriggers（停止）。
+ *   SRC_FOLDER    （選填）來源；預設 ($All)（整個信箱），設成 ($Sent) 則只匯出寄件備份
+ * 日常使用：runImport5（先試跑 5 封）、runImport（手動跑一批）、installTrigger（每小時自動）、
+ *           installTriggerFast（首次大量回填用，每 10 分鐘）、removeTriggers（停止）。
  * 去重：已上傳的 UNID 記在指令碼屬性 DONE_n；resetImported 會清掉（慎用，會重複匯入）。
  * 基本檢查：step1_testLogin、step2_listFolder（會把信件主旨印在執行記錄，注意別外流）。
  */
 var BASE = '';  // 由 baseUrl_() 決定（指令碼屬性 VERSE_BASE，預設見 DEFAULT_VERSE_BASE；login_ 開頭載入）
-var SRC_FOLDER = '($Sent)';   // 預設來源：Verse 的寄件備份是 ($Sent) 檢視；(Sent) 資料夾是空的，不要用。
-                              // 要匯出整個信箱改設指令碼屬性 SRC_FOLDER = ($All)（Verse 的「所有文件」）。
+var SRC_FOLDER = '($All)';    // 預設來源：Verse 的「所有文件」＝整個信箱，不分資料夾（只匯入郵件類型，見 ALLOWED_FORMS）。
+                              // 只想匯出寄件備份：把指令碼屬性 SRC_FOLDER 設成 ($Sent)。
+                              // 注意：(Sent) 資料夾是空的，寄件備份實際在 ($Sent) 檢視。
 // 只匯入這些文件類型（Form）；行事曆本體（Appointment）、待辦等非郵件一律略過
 var ALLOWED_FORMS = /^(memo|reply|notice)$/i;
 function srcName_() { return (PropertiesService.getScriptProperties().getProperty('SRC_FOLDER') || '').trim() || SRC_FOLDER; }
