@@ -9,7 +9,7 @@
  *   HCL_PASSWORD  你自己的 Verse 密碼
  *   MAIL_DOMAIN   （選填）帳號沒有 @ 時自動補上的網域；預設 ecic.com.tw
  *   NOTIFY_TO     （選填）失敗通知收件信箱
- * 日常使用：runImport（手動跑一批）、installTrigger（每小時自動）、removeTriggers（停止）。
+ * 日常使用：runImport（手動跑一批）、runImport5（只跑 5 封試跑）、installTrigger（每小時自動）、removeTriggers（停止）。
  * 去重：已上傳的 UNID 記在指令碼屬性 DONE_n；resetImported 會清掉（慎用，會重複匯入）。
  * 基本檢查：step1_testLogin、step2_listFolder（會把信件主旨印在執行記錄，注意別外流）。
  */
@@ -304,6 +304,7 @@ function buildEml_(doc, skipAtt) {
 // 改用 Verse 網頁自己讀信的端點（表單 l_inlineJSON），不需要 DAS。
 // 取捨：內文是 Domino 轉好的 HTML（沒有原始純文字版本），附件另外用 $File 網址下載。
 var LEGACY = false; // 本次執行是否已切換成備案模式（runImport 開頭重設）
+var RUN_LIMIT = 0;   // 本次最多處理幾封（0 = 不限，只受時間預算限制）；runImport5 會暫時設成 5
 
 function strs_(o, acc) {
   acc = acc || [];
@@ -548,6 +549,7 @@ function runImport() {
     var ok = 0, fail = 0, left = 0, fails = [];
     for (var i = 0; i < todo.length; i++) {
       if (Date.now() - t0 > BUDGET_MS) { left = todo.length - i; break; }
+      if (RUN_LIMIT && ok + fail >= RUN_LIMIT) { left = todo.length - i; break; }
       var u = todo[i];
       try {
         var msg = fetchMsg_(mail, u);
@@ -572,13 +574,19 @@ function runImport() {
       } catch (e) { fail++; fails.push(u + ' ' + String(e).slice(0, 200)); Logger.log('✗ ' + u + ' ' + e); }
     }
     saveDone_(done);
-    Logger.log('完成：成功 ' + ok + '、失敗 ' + fail + (left ? '、時間用完，剩 ' + left + ' 封留待下次' : '') +
+    Logger.log('完成：成功 ' + ok + '、失敗 ' + fail + (left ? '、尚餘 ' + left + ' 封留待下次（時間預算用完或達到本次上限）' : '') +
       '（唯讀：不會動 Verse 裡的信）');
     return { ok: ok, fail: fail, left: left, fails: fails };
   } finally { lock.releaseLock(); }
 }
 
 function step3_importToGmail() { runImport(); }
+
+// 試跑：只處理 5 封就停（驗證用）。已上傳的會記錄，之後 runImport 會從剩下的接續。
+function runImport5() {
+  RUN_LIMIT = 5;
+  try { return runImport(); } finally { RUN_LIMIT = 0; }
+}
 
 // ---------- 失敗通知 ----------
 // 收件人：指令碼屬性 NOTIFY_TO（自己新增，填你要收通知的信箱）。沒設定就只寫記錄、不寄信。
