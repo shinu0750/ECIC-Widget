@@ -27,11 +27,11 @@
 1. 開啟 <https://script.google.com>，用要接收信件的 Google 帳號建立新專案。
 2. 把 `Code.gs` 的內容貼到專案的程式碼檔。
 3. 專案設定 → 勾選「在編輯器中顯示 `appsscript.json` 資訊清單檔案」，把本目錄的 `appsscript.json` 內容貼進去。這會啟用 Gmail 進階服務與所需權限。
-4. 專案設定 → 指令碼屬性，新增：
+4. 專案設定 → 指令碼屬性，新增（永光同仁只需要設 `HCL_USERNAME` 和 `HCL_PASSWORD`，其餘可略）：
 
    | 屬性 | 必填 | 說明 |
    | --- | --- | --- |
-   | `VERSE_BASE` | 是 | Verse 網址，必須是 `https://` 開頭 |
+   | `VERSE_BASE` | 否 | Verse 網址，必須是 `https://` 開頭，預設 `https://mail1.ecic.com.tw`；一般同仁不用設 |
    | `HCL_USERNAME` | 是 | 你自己的 Verse 帳號。建議直接填完整 email |
    | `HCL_PASSWORD` | 是 | 你自己的 Verse 密碼，只在這裡輸入 |
    | `MAIL_DOMAIN` | 否 | 帳號不含 `@` 時自動補上的網域，預設 `ecic.com.tw`；一般同仁不用設 |

@@ -4,7 +4,7 @@
  * 登入與讀信方式移植自 tools/hcl-verse-client。完整說明見同目錄 README.md。
  *
  * 指令碼屬性（專案設定 > 指令碼屬性，自行新增，切勿寫進程式碼）：
- *   VERSE_BASE    Verse 網址（https://…）
+ *   VERSE_BASE    （選填）Verse 網址（https://…）；預設 https://mail1.ecic.com.tw
  *   HCL_USERNAME  你自己的 Verse 帳號
  *   HCL_PASSWORD  你自己的 Verse 密碼
  *   MAIL_DOMAIN   （選填）帳號沒有 @ 時自動補上的網域；預設 ecic.com.tw
@@ -13,7 +13,7 @@
  * 去重：已上傳的 UNID 記在指令碼屬性 DONE_n；resetImported 會清掉（慎用，會重複匯入）。
  * 基本檢查：step1_testLogin、step2_listFolder（會把信件主旨印在執行記錄，注意別外流）。
  */
-var BASE = '';  // 由指令碼屬性 VERSE_BASE 設定（login_ 開頭載入）
+var BASE = '';  // 由 baseUrl_() 決定（指令碼屬性 VERSE_BASE，預設見 DEFAULT_VERSE_BASE；login_ 開頭載入）
 var SRC_FOLDER = '($Sent)';   // Verse 的寄件備份是 ($Sent) 檢視；(Sent) 資料夾是空的，不要用
 var LIMIT = 5;                 // 僅 step2 診斷列出幾封；匯入不受此限
 var BUDGET_MS = 270000;        // 每次執行的時間預算（Apps Script 上限 6 分鐘）
@@ -61,15 +61,15 @@ function creds_() {
   return { u: u.trim(), p: pw.replace(/[\r\n]/g, '') };
 }
 
+var DEFAULT_VERSE_BASE = 'https://mail1.ecic.com.tw';
 function baseUrl_() {
-  var b = PropertiesService.getScriptProperties().getProperty('VERSE_BASE');
-  if (!b) throw new Error('請先在指令碼屬性設定 VERSE_BASE（Verse 網址，例如 https://verse.example.com）');
-  if (!/^https:\/\//i.test(b.trim())) throw new Error('VERSE_BASE 必須以 https:// 開頭');
-  return b.trim().replace(/\/+$/, '');
+  var b = (PropertiesService.getScriptProperties().getProperty('VERSE_BASE') || '').trim() || DEFAULT_VERSE_BASE;
+  if (!/^https:\/\//i.test(b)) throw new Error('VERSE_BASE 必須以 https:// 開頭');
+  return b.replace(/\/+$/, '');
 }
 var DEFAULT_MAIL_DOMAIN = 'ecic.com.tw';
 function mailDomain_() {
-  return (PropertiesService.getScriptProperties().getProperty('MAIL_DOMAIN') || DEFAULT_MAIL_DOMAIN).trim();
+  return (PropertiesService.getScriptProperties().getProperty('MAIL_DOMAIN') || '').trim() || DEFAULT_MAIL_DOMAIN;
 }
 
 function login_() {
