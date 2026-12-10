@@ -487,7 +487,9 @@ function step2_listFolder() {
 
 function importEml_(eml, labelId) {
   var blob = Utilities.newBlob(eml, 'message/rfc822', 'm.eml');
-  return Gmail.Users.Messages['import']({ labelIds: [labelId] }, 'me', blob, { neverMarkSpam: true });
+  // 用 insert（像 IMAP APPEND）而不是 import：import 會比照收信把信放進收件匣、當成未讀；
+  // insert 只加上指定標籤，不進收件匣。internalDateSource 讓 Gmail 顯示信件原本的寄出日期。
+  return Gmail.Users.Messages.insert({ labelIds: [labelId] }, 'me', blob, { internalDateSource: 'dateHeader' });
 }
 
 // 列出整個檢視/資料夾的 UNID（分頁）

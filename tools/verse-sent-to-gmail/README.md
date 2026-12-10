@@ -10,7 +10,7 @@
 
 1. 用你的 Verse 帳密以 HTTPS 登入（與 `hcl-verse-client` 相同的 Domino 端點，不需要 IMAP／SMTP）。
 2. 讀取寄件備份清單（`($Sent)` 檢視），逐封取得內容，重建成 EML（預設使用不需要 DAS 的備案模式，見下方「讀信模式」）。
-3. 用 Gmail API 的 `import` 匯入你的 Gmail，掛上 `Notes_Import` 標籤；不會進收件匣、不會觸發通知、不會被判為垃圾信。
+3. 用 Gmail API 的 `insert`（類似 IMAP APPEND）匯入你的 Gmail，只掛上 `Notes_Import` 標籤，**不會進收件匣**、不會標成未讀、不會觸發通知；信件日期使用原本的寄出日期。
 4. 把已上傳信件的 UNID 記在指令碼屬性，下次略過，不會重複上傳。
 5. 每小時由觸發器自動執行一次；每次最多跑約 4.5 分鐘，沒做完的下次接續。
 
