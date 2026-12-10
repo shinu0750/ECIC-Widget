@@ -1635,6 +1635,10 @@ def main(argv: list[str] | None = None) -> int:
         s.add_argument("--base", default=DEFAULT_BASE, help="Domino 主機，預設 mail1")
         s.add_argument("--mail", default=None, help="MAILFILE 路徑（預設自動探索）")
         s.set_defaults(func=cmd_send)
+    # Operations that do not need Domino Data Service (see no_das.py)
+    from .no_das import register_commands
+
+    register_commands(sub, args_write_enabled(argv))
     args = p.parse_args(argv)
     return args.func(args)
 

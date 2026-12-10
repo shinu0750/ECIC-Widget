@@ -91,6 +91,48 @@ client = VerseClient(enable_write=True)
 
 寄信命令會實際寄出郵件；執行前請確認收件者和內容。搬信會變更郵件所在的資料夾。
 
+## 不需要 Domino Data Service（DAS）的操作
+
+信箱資料庫的「允許 Domino 資料服務」若設為「永不」，所有 `/api/data/…` 都會回 HTTP 403（`verse-mail test` 的部分步驟也會失敗）。HCL Verse 網頁本身不走 DAS，所以下列命令改用 Verse 網頁自己用的端點，**不需要請管理員改任何設定**。實作在 `src/hcl_verse_client/no_das.py`（`NoDasVerseClient`，繼承 `VerseClient`）。
+
+| 命令 | 需要 `--enable-write` | 用途 |
+| --- | --- | --- |
+| `verse-mail read <UNID>` | 否 | 讀一封信（內文為 Domino 轉出的 HTML）與附件清單 |
+| `verse-mail calendar-list [--from-date YYYY-MM-DD --days N --ids]` | 否 | 讀行事曆（預設今天） |
+| `verse-mail --enable-write draft --subject … [--to …] [--html … \| --text … \| --html-file …]` | 是 | **存成草稿**，不會寄出；收件人可省略 |
+| `verse-mail --enable-write calendar-add --subject … --start 2026-12-12T10:00 --end 2026-12-12T11:00` | 是 | 新增行事曆事件（時間為台北時間） |
+| `verse-mail --enable-write calendar-delete <事件 ID 或位址>` | 是 | 刪除一筆行事曆事件（ID 可由 `calendar-list --ids` 取得） |
+
+```python
+from hcl_verse_client import NoDasVerseClient
+
+client = NoDasVerseClient(enable_write=True)   # 讀取不需要 enable_write
+client.login()
+client.create_draft("主旨", "<p>內文</p>", to="someone@example.com")   # 存成草稿，不寄出
+client.create_event("會議", "2026-12-12T10:00", "2026-12-12T11:00")   # 只給自己
+events = client.list_events("2026-12-07T00:00", "2026-12-14T00:00")
+```
+
+### 行為與限制
+
+- **草稿不會寄出**：表單用的是儲存指令（`h_ShimmerSave`），不是寄信指令。草稿的 `From` 用登入帳號的 email（可用 `--from-address` 覆寫）。
+- **行事曆事件只給自己**：不邀請任何人、**不建立線上會議（Zoom）**。Verse 網頁新增事件時預設會勾「線上會議」並產生真的 Zoom 連結，這個工具不會。
+- 讀行事曆在沒有事件時，伺服器回的是空內容（不是 `{"events":[]}`），本工具會當成空清單。
+- 讀信的內文是 Domino 轉出的 HTML，沒有原始純文字版本與原始 MIME；要原始 MIME 仍須走 DAS。
+- 刪草稿與刪信**沒有**不靠 DAS 的版本（Verse 的刪除請求尚未研究）。
+- 兩份表單範本（草稿 36 欄、事件 56 欄）是重播 Verse 網頁送出的請求，不含個人資料；Verse 改版時可能需要更新。`h_SetReturnURL`、`s_MailerPrefix` 等欄位對應 HCL Verse Build 20805-885。
+
+### 驗證狀態
+
+端點與表單範本在一位使用者的信箱以瀏覽器重播驗證過（讀行事曆、存草稿、建立與刪除事件，測試資料已清除）。**這個 Python 命令列工具本身尚未對真實伺服器實測**，目前只有離線單元測試：
+
+```sh
+python -m pip install pytest
+python -m pytest tests -q
+```
+
+第一次實測請先用明顯的測試主旨，例如 `verse-mail --enable-write draft --subject "【測試】請刪除" --text "測試"`，確認草稿匣出現後再手動刪除。
+
 ## 設定與安全說明
 
 - 預設伺服器為 `https://mail1.ecic.com.tw`；命令列命令可用 `--base` 指定其他伺服器網址。
