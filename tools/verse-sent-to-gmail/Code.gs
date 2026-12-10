@@ -300,10 +300,12 @@ function buildEml_(doc, skipAtt) {
   return { eml: lines.join('\r\n'), subject: subject, unid: String(doc['@unid'] || ''), dropped: dropped };
 }
 
-// ---------- 備案讀信模式（信箱未啟用 Domino Data Service 時）----------
+// ---------- 備案讀信模式（預設；不需要信箱啟用 Domino Data Service）----------
 // 改用 Verse 網頁自己讀信的端點（表單 l_inlineJSON），不需要 DAS。
 // 取捨：內文是 Domino 轉好的 HTML（沒有原始純文字版本），附件另外用 $File 網址下載。
-var LEGACY = false; // 本次執行是否已切換成備案模式（runImport 開頭重設）
+var USE_DAS = false;  // false（預設）：一律用備案模式，不碰 DAS，所有信箱行為一致。
+                      // true：先試 DAS（保留原始 MIME，保真度較高），遇到 403 再自動改用備案。
+var LEGACY = false;   // USE_DAS=true 時，本次執行是否已因 403 切換成備案（runImport 開頭重設）
 var RUN_LIMIT = 0;   // 本次最多處理幾封（0 = 不限，只受時間預算限制）；runImport5 會暫時設成 5
 
 function strs_(o, acc) {
@@ -442,9 +444,9 @@ function buildEmlLegacy_(ld, skipAtt) {
   return { eml: lines.join('\r\n'), subject: ld.subject, unid: ld.unid, dropped: dropped };
 }
 
-// 取信：先走 DAS，遇到 403（信箱未啟用 DAS）就改用備案模式，本次執行之後都直接用備案
+// 取信：USE_DAS=false 時一律備案；USE_DAS=true 時先走 DAS，遇到 403（信箱未啟用 DAS）就改用備案，本次執行之後都直接用備案
 function fetchMsg_(mail, unid) {
-  if (!LEGACY) {
+  if (USE_DAS && !LEGACY) {
     try { return { kind: 'das', doc: getDoc_(mail, unid) }; }
     catch (e) {
       if (!/HTTP 403/.test(String(e))) throw e;
