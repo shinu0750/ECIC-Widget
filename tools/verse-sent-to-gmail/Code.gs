@@ -9,12 +9,23 @@
  *   HCL_PASSWORD  你自己的 Verse 密碼
  *   MAIL_DOMAIN   （選填）帳號沒有 @ 時自動補上的網域；預設 ecic.com.tw
  *   NOTIFY_TO     （選填）失敗通知收件信箱
+ *   SRC_FOLDER    （選填）來源，預設 ($Sent)；設成 ($All) 匯出整個信箱
  * 日常使用：runImport（手動跑一批）、runImport5（只跑 5 封試跑）、installTrigger（每小時自動）、removeTriggers（停止）。
  * 去重：已上傳的 UNID 記在指令碼屬性 DONE_n；resetImported 會清掉（慎用，會重複匯入）。
  * 基本檢查：step1_testLogin、step2_listFolder（會把信件主旨印在執行記錄，注意別外流）。
  */
 var BASE = '';  // 由 baseUrl_() 決定（指令碼屬性 VERSE_BASE，預設見 DEFAULT_VERSE_BASE；login_ 開頭載入）
-var SRC_FOLDER = '($Sent)';   // Verse 的寄件備份是 ($Sent) 檢視；(Sent) 資料夾是空的，不要用
+var SRC_FOLDER = '($Sent)';   // 預設來源：Verse 的寄件備份是 ($Sent) 檢視；(Sent) 資料夾是空的，不要用。
+                              // 要匯出整個信箱改設指令碼屬性 SRC_FOLDER = ($All)（Verse 的「所有文件」）。
+// 只匯入這些文件類型（Form）；行事曆本體（Appointment）、待辦等非郵件一律略過
+var ALLOWED_FORMS = /^(memo|reply|notice)$/i;
+function srcName_() { return (PropertiesService.getScriptProperties().getProperty('SRC_FOLDER') || '').trim() || SRC_FOLDER; }
+// 回傳略過原因；null 表示要匯入。沒有日期的文件多半是草稿或未寄出，日期會錯，也略過。
+function skipReason_(form, dateRaw) {
+  if (!ALLOWED_FORMS.test(String(form || '').trim())) return '類型 ' + (String(form || '').trim() || '無');
+  if (!String(dateRaw || '').trim()) return '無日期（草稿或未寄出）';
+  return null;
+}
 var LIMIT = 5;                 // 僅 step2 診斷列出幾封；匯入不受此限
 var BUDGET_MS = 270000;        // 每次執行的時間預算（Apps Script 上限 6 分鐘）
 var GMAIL_LABEL = 'Notes_Import';        // 沿用既有標籤
@@ -257,7 +268,7 @@ function attName_(p) {
 
 function buildEml_(doc, skipAtt) {
   var subject = String(scalar_(doc.Subject));
-  var isSent = SRC_FOLDER.indexOf('Sent') >= 0;
+  var isSent = srcName_().indexOf('Sent') >= 0;
   var rawFrom = String(scalar_(doc.INetFrom || doc.InetFrom || doc.From || doc.Principal));
   var rawTo = doc.InetSendTo || doc.INetSendTo || doc.SendTo;
   var rawCc = doc.InetCopyTo || doc.INetCopyTo || doc.CopyTo;
@@ -372,8 +383,10 @@ function fetchLegacy_(mail, unid) {
   var inetTo = dxList_(j, 'DXX', 'InetSendTo'), inetCc = dxList_(j, 'DXX', 'InetCopyTo');
   var to = inetTo.some(function (x) { return /@/.test(x); }) ? inetTo : addrs(['SendTo'], 'SendToHtml');
   var cc = inetCc.some(function (x) { return /@/.test(x); }) ? inetCc : addrs(['CopyTo'], 'CopyToHtml');
-  var dateRaw = dxList_(j, 'DXX', 'PostedDate')[0] || dxList_(j, 'DXX', 'DeliveredDate')[0] || '';
+  var dateRaw = dxList_(j, 'DXX', 'PostedDate')[0] || dxList_(j, 'DXX', 'DeliveredDate')[0] || dxList_(j, 'DXX', '$Created')[0] || '';
   var html = strs_(dxItem_(j, 'BodyItems', 'BodyHtml')).join('');
+  var rsn = skipReason_(dxList_(j, 'DXX', 'Form')[0], dateRaw);
+  if (rsn) return { kind: 'skip', unid: unid, reason: rsn };
 
   // 要下載的檔案：附件清單 + 內文裡引用 $File 的圖片（內嵌圖）
   var names = dxList_(j, 'DXX', 'h_AttachmentNames');
@@ -391,7 +404,7 @@ function fetchLegacy_(mail, unid) {
 }
 
 function buildEmlLegacy_(ld, skipAtt) {
-  var isSent = SRC_FOLDER.indexOf('Sent') >= 0;
+  var isSent = srcName_().indexOf('Sent') >= 0;
   var dropped = ld.failed.map(function (n) { return n + '（下載失敗）'; });
   var inlineFiles = [], attFiles = [];
   ld.files.forEach(function (f, i) {
@@ -447,7 +460,11 @@ function buildEmlLegacy_(ld, skipAtt) {
 // 取信：USE_DAS=false 時一律備案；USE_DAS=true 時先走 DAS，遇到 403（信箱未啟用 DAS）就改用備案，本次執行之後都直接用備案
 function fetchMsg_(mail, unid) {
   if (USE_DAS && !LEGACY) {
-    try { return { kind: 'das', doc: getDoc_(mail, unid) }; }
+    try {
+      var d = getDoc_(mail, unid);
+      var r0 = skipReason_(scalar_(d.Form), scalar_(d.PostedDate || d.DeliveredDate || d['$Created'] || ''));
+      return r0 ? { kind: 'skip', unid: unid, reason: r0 } : { kind: 'das', doc: d };
+    }
     catch (e) {
       if (!/HTTP 403/.test(String(e))) throw e;
       LEGACY = true;
@@ -457,7 +474,7 @@ function fetchMsg_(mail, unid) {
   return fetchLegacy_(mail, unid);
 }
 function buildMsg_(msg, skipAtt) { return msg.kind === 'das' ? buildEml_(msg.doc, skipAtt) : buildEmlLegacy_(msg, skipAtt); }
-function msgSubject_(msg) { return msg.kind === 'das' ? String(scalar_(msg.doc.Subject)) : msg.subject; }
+function msgSubject_(msg) { return msg.kind === 'skip' ? '（略過：' + msg.reason + '）' : (msg.kind === 'das' ? String(scalar_(msg.doc.Subject)) : msg.subject); }
 
 // ---------- Gmail ----------
 function ensureLabel_(name) {
@@ -475,8 +492,8 @@ function step1_testLogin() {
 
 function step2_listFolder() {
   var mail = login_();
-  var f = resolveSrc_(mail, SRC_FOLDER);
-  if (!f) throw new Error('找不到資料夾 ' + SRC_FOLDER);
+  var f = resolveSrc_(mail, srcName_());
+  if (!f) throw new Error('找不到資料夾 ' + srcName_());
   var l = listUnids_(mail, f.unid, LIMIT);
   Logger.log('資料夾 ' + f.title + ' 共 ' + l.total + ' 封；前 ' + l.unids.length + ' 封 UNID：\n' + l.unids.join('\n'));
   l.unids.forEach(function (u) {
@@ -542,21 +559,22 @@ function runImport() {
     LEGACY = false;
     var t0 = Date.now();
     var mail = login_();
-    var f = resolveSrc_(mail, SRC_FOLDER);
-    if (!f) throw new Error('找不到資料夾 ' + SRC_FOLDER);
+    var f = resolveSrc_(mail, srcName_());
+    if (!f) throw new Error('找不到資料夾 ' + srcName_());
     var all = listAllUnids_(mail, f.unid);
     var done = loadDone_();
     var todo = all.filter(function (u) { return !done[u]; });
-    Logger.log(SRC_FOLDER + ' 共 ' + all.length + ' 封，已匯入 ' + (all.length - todo.length) + '，待處理 ' + todo.length);
+    Logger.log(srcName_() + ' 共 ' + all.length + ' 封，已匯入 ' + (all.length - todo.length) + '，待處理 ' + todo.length);
     if (!todo.length) return { ok: 0, fail: 0, fails: [] };
     var labelId = ensureLabel_(GMAIL_LABEL);
-    var ok = 0, fail = 0, left = 0, fails = [];
+    var ok = 0, fail = 0, left = 0, fails = [], skipped = 0, skipBy = {};
     for (var i = 0; i < todo.length; i++) {
       if (Date.now() - t0 > BUDGET_MS) { left = todo.length - i; break; }
       if (RUN_LIMIT && ok + fail >= RUN_LIMIT) { left = todo.length - i; break; }
       var u = todo[i];
       try {
         var msg = fetchMsg_(mail, u);
+        if (msg.kind === 'skip') { done[u] = 1; skipped++; skipBy[msg.reason] = (skipBy[msg.reason] || 0) + 1; continue; }
         var m = buildMsg_(msg), res;
         try {
           res = importEml_(m.eml, labelId);
@@ -578,9 +596,10 @@ function runImport() {
       } catch (e) { fail++; fails.push(u + ' ' + String(e).slice(0, 200)); Logger.log('✗ ' + u + ' ' + e); }
     }
     saveDone_(done);
+    if (skipped) Logger.log('略過非郵件或無日期的文件 ' + skipped + ' 筆：' + Object.keys(skipBy).map(function (k) { return k + '=' + skipBy[k]; }).join('、'));
     Logger.log('完成：成功 ' + ok + '、失敗 ' + fail + (left ? '、尚餘 ' + left + ' 封留待下次（時間預算用完或達到本次上限）' : '') +
       '（唯讀：不會動 Verse 裡的信）');
-    return { ok: ok, fail: fail, left: left, fails: fails };
+    return { ok: ok, fail: fail, left: left, fails: fails, skipped: skipped };
   } finally { lock.releaseLock(); }
 }
 
@@ -637,6 +656,12 @@ function installTrigger() {
   removeTriggers();
   ScriptApp.newTrigger('scheduledRun').timeBased().everyHours(1).create();
   Logger.log('已安裝：scheduledRun 每小時執行一次（含失敗通知）');
+}
+// 首次大量回填（例如整個信箱）時用：每 10 分鐘一次。回填完成後請改執行 installTrigger 換回每小時。
+function installTriggerFast() {
+  removeTriggers();
+  ScriptApp.newTrigger('scheduledRun').timeBased().everyMinutes(10).create();
+  Logger.log('已安裝：scheduledRun 每 10 分鐘執行一次（回填用；完成後請執行 installTrigger 改回每小時）');
 }
 function removeTriggers() {
   ScriptApp.getProjectTriggers().forEach(function (t) {
